@@ -2,6 +2,8 @@ name: CI
 
 on:
   push:
+    branches: [main]
+    tags: ["v*"]
   pull_request:
 
 permissions:
@@ -9,19 +11,20 @@ permissions:
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 jobs:
-  offline-gates:
-    name: 离线门禁与构建
+  lint:
+    name: 静态检查与文档
     runs-on: ubuntu-latest
     steps:
       - name: 检出仓库
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        uses: actions/checkout@v7.0.1
       - name: 安装 uv
-        uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
+        uses: astral-sh/setup-uv@v10.4.2
         with:
           enable-cache: true
+          cache-suffix: lint
       - name: 同步锁定环境
         run: |
           uv lock --check
@@ -32,14 +35,44 @@ jobs:
           uv run ruff format --check src tests scripts
       - name: 类型检查
         run: uv run ty check
-      - name: 离线测试
-        run: uv run pytest -m "not live" -q --cov=adisclosure --cov-report=term-missing
       - name: 文档校验
         run: uv run python scripts/check_docs.py
+
+  test:
+    name: 离线测试 (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.12", "3.13", "3.14", "3.15"]
+    steps:
+      - name: 检出仓库
+        uses: actions/checkout@v7.0.1
+      - name: 安装 uv
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: true
+          cache-suffix: py${{ matrix.python-version }}
+      - name: 同步锁定环境
+        run: uv sync --dev --locked --python ${{ matrix.python-version }}
+      - name: 离线测试
+        run: uv run --python ${{ matrix.python-version }} --locked pytest -m "not live" -q --cov=adisclosure --cov-report=term-missing
+
+  build:
+    name: 构建与安装态验收
+    runs-on: ubuntu-latest
+    steps:
+      - name: 检出仓库
+        uses: actions/checkout@v7.0.1
+      - name: 安装 uv
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: true
+          cache-suffix: build
       - name: 构建与 wheel 校验
         run: |
           uv build --out-dir dist
-          uv run python scripts/check_wheel.py dist
+          uv run --no-project python scripts/check_wheel.py dist
       - name: 安装态验收
         run: |
           wheel_path=$(ls dist/adisclosure-*.whl)
@@ -69,22 +102,41 @@ jobs:
 
           print("安装态验收通过:", adisclosure.__version__)
           PY
-
-  compat-tests:
-    name: 兼容测试 (Python ${{ matrix.python-version }})
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        python-version: ["3.12", "3.13", "3.14"]
-    steps:
-      - name: 检出仓库
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: 安装 uv
-        uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
+      - name: 上传构建产物
+        uses: actions/upload-artifact@v7.0.2
         with:
-          enable-cache: true
-      - name: 同步锁定环境
-        run: uv sync --dev --locked --python ${{ matrix.python-version }}
-      - name: 离线测试
-        run: uv run --python ${{ matrix.python-version }} --locked pytest -m "not live" -q
+          name: dist
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: 发布到 PyPI
+    needs: [lint, test, build]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+    steps:
+      - name: 安装 uv
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: false
+      - name: 下载构建产物
+        uses: actions/download-artifact@v8.0.2
+        with:
+          name: dist
+          path: dist
+      - name: 校验 Tag 与产物版本一致
+        run: |
+          tag_version="${GITHUB_REF_NAME#v}"
+          wheel_files=(dist/adisclosure-"${tag_version}"-*.whl)
+          sdist_file="dist/adisclosure-${tag_version}.tar.gz"
+          if [[ ! -f "${wheel_files[0]}" || ! -f "$sdist_file" ]]; then
+            echo "Tag ${GITHUB_REF_NAME} 与构建产物版本不一致：" >&2
+            ls -la dist >&2
+            exit 1
+          fi
+          echo "版本校验通过: ${GITHUB_REF_NAME} -> ${wheel_files[0]}"
+      - name: 发布至 PyPI (Trusted Publishing)
+        run: uv publish --trusted-publishing always dist/*
