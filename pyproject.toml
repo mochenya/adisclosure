@@ -1,0 +1,78 @@
+[project]
+name = "adisclosure"
+version = "0.1.0"
+description = "同步查询并下载巨潮资讯、上交所、深交所公告的 Python 客户端。"
+readme = "README.md"
+requires-python = ">=3.12"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Jensen Chan" }]
+keywords = ["a-share", "announcement", "cninfo", "sse", "szse", "disclosure"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
+    "Typing :: Typed",
+]
+dependencies = [
+    "curl-cffi>=0.16.3",
+    "httpx2>=2.13.1",
+    "pydantic>=2.14.1",
+]
+
+[project.urls]
+Homepage = "https://github.com/mochenya/adisclosure"
+Repository = "https://github.com/mochenya/adisclosure"
+Issues = "https://github.com/mochenya/adisclosure/issues"
+Changelog = "https://github.com/mochenya/adisclosure/blob/HEAD/CHANGELOG.md"
+
+[build-system]
+requires = ["uv_build>=0.13.1,<0.14.0"]
+build-backend = "uv_build"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = ["-ra", "--strict-markers", "--strict-config", "--import-mode=importlib"]
+markers = [
+    "live: 明确连接外部数据源的低量测试，不进入默认离线门禁",
+]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 88
+src = ["src", "tests", "scripts"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM", "C4", "PIE", "RUF", "ANN", "TID"]
+# 中文文档与字段描述使用全角标点；仅豁免中文标点歧义规则，保留其他 RUF 检查。
+ignore = ["RUF001", "RUF002", "RUF003"]
+
+# 包内导入统一使用完整模块路径，禁止相对导入。
+[tool.ruff.lint.flake8-tidy-imports]
+ban-relative-imports = "all"
+
+[tool.ruff.lint.isort]
+known-first-party = ["adisclosure", "tests"]
+
+[tool.ty.src]
+include = ["src", "tests", "scripts"]
+
+[tool.ty.environment]
+python-version = "3.12"
+
+[tool.coverage.run]
+source = ["adisclosure"]
+branch = true
+
+[dependency-groups]
+dev = [
+    "pytest>=9.1.1",
+    "pytest-cov>=7.1.0",
+    "ruff>=0.17.1",
+    "ty>=1.4.0",
+]

@@ -1,0 +1,90 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  offline-gates:
+    name: 离线门禁与构建
+    runs-on: ubuntu-latest
+    steps:
+      - name: 检出仓库
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: 安装 uv
+        uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
+        with:
+          enable-cache: true
+      - name: 同步锁定环境
+        run: |
+          uv lock --check
+          uv sync --dev --locked
+      - name: Lint 与格式检查
+        run: |
+          uv run ruff check src tests scripts
+          uv run ruff format --check src tests scripts
+      - name: 类型检查
+        run: uv run ty check
+      - name: 离线测试
+        run: uv run pytest -m "not live" -q --cov=adisclosure --cov-report=term-missing
+      - name: 文档校验
+        run: uv run python scripts/check_docs.py
+      - name: 构建与 wheel 校验
+        run: |
+          uv build --out-dir dist
+          uv run python scripts/check_wheel.py dist
+      - name: 安装态验收
+        run: |
+          wheel_path=$(ls dist/adisclosure-*.whl)
+          export EXPECTED_VERSION=$(basename "$wheel_path" | cut -d- -f2)
+          uv run --isolated --no-project --with "$wheel_path" python -I - <<'PY'
+          import importlib.util
+          import os
+
+          import adisclosure
+          from adisclosure import CninfoClient, SseClient, SzseClient
+
+          expected = os.environ["EXPECTED_VERSION"]
+          assert adisclosure.__version__ == expected, (adisclosure.__version__, expected)
+          for name in (
+              "announcement_common",
+              "cninfo_announcement",
+              "sse_announcement",
+              "szse_announcement",
+          ):
+              assert importlib.util.find_spec(name) is None, name
+
+          schema = adisclosure.Announcement.model_json_schema()
+          assert schema["properties"]["title"]["description"]
+
+          for create in (CninfoClient, SseClient, SzseClient):
+              create().close()
+
+          print("安装态验收通过:", adisclosure.__version__)
+          PY
+
+  compat-tests:
+    name: 兼容测试 (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.12", "3.13", "3.14"]
+    steps:
+      - name: 检出仓库
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: 安装 uv
+        uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
+        with:
+          enable-cache: true
+      - name: 同步锁定环境
+        run: uv sync --dev --locked --python ${{ matrix.python-version }}
+      - name: 离线测试
+        run: uv run --python ${{ matrix.python-version }} --locked pytest -m "not live" -q
