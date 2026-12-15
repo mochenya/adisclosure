@@ -13,6 +13,7 @@ from pydantic import (
     Field,
     JsonValue,
     PrivateAttr,
+    computed_field,
     field_validator,
     model_validator,
 )
@@ -48,6 +49,34 @@ class DocumentRole(StrEnum):
     MAIN = "main"
     ATTACHMENT = "attachment"
     UNKNOWN = "unknown"
+
+
+class PDFType(StrEnum):
+    """解析器检测到的 PDF 类型。"""
+
+    TEXT_BASED = "text_based"
+    SCANNED = "scanned"
+    IMAGE_BASED = "image_based"
+    MIXED = "mixed"
+
+
+class MarkdownResult(BaseModel):
+    """全文长度按提取出的 Markdown 计算，包含标记与换行。"""
+
+    model_config = ConfigDict(frozen=True)
+
+    markdown: str | None = Field(repr=False)
+    pdf_type: PDFType
+    page_count: int
+    needs_ocr: bool
+    total_chars: int
+    saved_path: Path | None
+
+    @computed_field
+    @property
+    def truncated(self) -> bool:
+        """是否因 max_chars 截断，独立于 OCR 检测结果。"""
+        return self.markdown is not None and len(self.markdown) < self.total_chars
 
 
 class SecurityRef(BaseModel):
@@ -240,19 +269,49 @@ class Announcement(BaseModel):
             ChallengeError: 源挑战重取后仍未返回 PDF。
             DownloadError: 目标目录不可用或本地写入失败。
         """
-        context = self._download_context
-        if context is None:
-            raise UnboundAnnouncementError(
-                "公告未绑定运行时会话，无法下载；请通过 client.search 获取公告",
-                source=self.source,
-            )
-        return context.download_pdf(
+        return self._require_context().download_pdf(
             self,
             directory=directory,
             document=document,
             timeout=timeout,
             retries=retries,
         )
+
+    def to_markdown(
+        self,
+        *,
+        document: AnnouncementDocument | None = None,
+        max_chars: int | None = None,
+        output_dir: str | Path | None = None,
+        timeout: TimeoutArg | Unset = UNSET,
+        retries: int | None = None,
+    ) -> MarkdownResult:
+        """在内存中下载并转换 PDF，文档选择和下载参数同 download_pdf。
+
+        max_chars 仅限制返回正文的 Unicode 码点数，必须为正整数或 None。
+        output_dir 须已存在，指定后保存完整 UTF-8 Markdown，不覆盖已有文件。
+        无可提取文字时正文与路径均为 None。仅检测 OCR 需求，不执行 OCR。
+        """
+        from adisclosure._internal.markdown import convert_announcement
+
+        return convert_announcement(
+            self,
+            self._require_context(),
+            document=document,
+            max_chars=max_chars,
+            output_dir=output_dir,
+            timeout=timeout,
+            retries=retries,
+        )
+
+    def _require_context(self) -> DownloadContext:
+        context = self._download_context
+        if context is None:
+            raise UnboundAnnouncementError(
+                "公告未绑定运行时会话，无法下载；请通过 client.search 获取公告",
+                source=self.source,
+            )
+        return context
 
 
 class AnnouncementQueryResult(BaseModel):
@@ -291,5 +350,7 @@ __all__ = [
     "AnnouncementSource",
     "DocumentRole",
     "Exchange",
+    "MarkdownResult",
+    "PDFType",
     "SecurityRef",
 ]

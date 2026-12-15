@@ -25,6 +25,9 @@ dependencies = [
     "pydantic>=2.14.1",
 ]
 
+[project.optional-dependencies]
+markdown = ["pdf-inspector>=1.27.2,<2"]
+
 [project.urls]
 Homepage = "https://github.com/mochenya/adisclosure"
 Repository = "https://github.com/mochenya/adisclosure"
@@ -71,6 +74,7 @@ branch = true
 
 [dependency-groups]
 dev = [
+    "pdf-inspector>=1.27.2,<2",
     "pytest>=9.1.1",
     "pytest-cov>=7.1.0",
     "ruff>=0.17.1",

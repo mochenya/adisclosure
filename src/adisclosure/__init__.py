@@ -15,6 +15,7 @@ from adisclosure.errors import (
     ClientClosedError,
     DocumentNotFoundError,
     DownloadError,
+    MarkdownConversionError,
     RateLimitError,
     ResponseError,
     RetryableError,
@@ -30,6 +31,8 @@ from adisclosure.models import (
     AnnouncementSource,
     DocumentRole,
     Exchange,
+    MarkdownResult,
+    PDFType,
     SecurityRef,
 )
 from adisclosure.sse import SseClient
@@ -64,6 +67,9 @@ __all__ = [
     "DocumentRole",
     "DownloadError",
     "Exchange",
+    "MarkdownConversionError",
+    "MarkdownResult",
+    "PDFType",
     "RateLimitError",
     "ResponseError",
     "RetryableError",

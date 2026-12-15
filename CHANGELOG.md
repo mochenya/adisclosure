@@ -2,6 +2,11 @@
 
 本文件记录 `adisclosure` 的主要变更，格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## 未发布
+
+- 新增可选依赖 `adisclosure[markdown]` 和 `Announcement.to_markdown()`，
+  支持内存转换、字符截断、OCR 需求检测和完整 Markdown 保存。
+
 ## [0.1.0] — 2026-10-17
 
 ### Added

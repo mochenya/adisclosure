@@ -15,6 +15,17 @@ if TYPE_CHECKING:
 class DownloadContext(Protocol):
     """绑定原 client 会话的下载上下文；由 client 在返回查询结果前装配。"""
 
+    def fetch_pdf_bytes(
+        self,
+        announcement: Announcement,
+        *,
+        document: AnnouncementDocument | None = None,
+        timeout: TimeoutArg | Unset = UNSET,
+        retries: int | None = None,
+    ) -> tuple[bytes, str]:
+        """返回已校验的 PDF 内容与建议文件名，不写入磁盘。"""
+        ...
+
     def download_pdf(
         self,
         announcement: Announcement,

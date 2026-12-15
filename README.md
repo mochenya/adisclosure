@@ -106,6 +106,34 @@ with CninfoClient() as client:
         # )
 ```
 
+### 转成 Markdown
+
+用 `uv add 'adisclosure[markdown]'` 安装可选依赖。请在原 client 关闭前调用。
+
+```python
+from pathlib import Path
+from adisclosure import CninfoClient
+
+with CninfoClient() as client:
+    items = client.search(market="sz", keyword="回购", limit=1).items
+    if items:
+        report = items[0].to_markdown(max_chars=10_000, output_dir=Path.cwd())
+        print(report.markdown, report.saved_path)
+        print(report.pdf_type, report.page_count, report.needs_ocr)
+        print(report.total_chars, report.truncated)
+```
+
+- 默认仅在内存下载和解析，每次调用都会重新下载。文档选择、超时和重试与
+  `download_pdf()` 一致，超时和重试只作用于下载。
+- 省略 `output_dir` 时不写文件。指定已有目录时保存完整提取结果，沿用 PDF
+  文件名并改为 `.md`，使用 UTF-8。同名文件已存在时抛出 `DownloadError`。
+- `max_chars` 默认不限，传入正整数时仅截取返回正文的前几个 Unicode 码点，
+  包括标点、换行和 Markdown 标记，可能截断表格。此参数不限制下载量或解析内存。
+  `total_chars` 是截断前的字符数，`truncated` 仅表示是否因长度限制截断。
+- `needs_ocr` 表示解析器标记了需要 OCR 的页面。混合文档可能缺少部分文字。
+  当前不执行 OCR 或导出图片。无可提取文字时 `markdown` 和 `saved_path`
+  均为 `None`，不生成空文件。解析失败抛出 `MarkdownConversionError`。
+
 ## 数据源与查询语义
 
 | 客户端 | 覆盖范围 | 必需查询参数 | 源站特性说明 |

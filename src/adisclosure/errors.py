@@ -93,6 +93,10 @@ class DownloadError(AnnouncementError):
     """本地路径、文件读取、写入或原子替换失败。"""
 
 
+class MarkdownConversionError(AnnouncementError):
+    """PDF 解析或 Markdown 转换失败。"""
+
+
 __all__ = [
     "AmbiguousDocumentError",
     "AmbiguousSecurityError",
@@ -102,6 +106,7 @@ __all__ = [
     "ClientClosedError",
     "DocumentNotFoundError",
     "DownloadError",
+    "MarkdownConversionError",
     "RateLimitError",
     "ResponseError",
     "RetryableError",

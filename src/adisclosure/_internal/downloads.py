@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
+from io import BytesIO
 from pathlib import Path
 from typing import BinaryIO, Protocol
 
@@ -13,7 +14,7 @@ import httpx2
 from adisclosure._contracts import DownloadContext
 from adisclosure._internal.filenames import build_pdf_filename
 from adisclosure._internal.http import map_request_error, raise_for_response_status
-from adisclosure._internal.pdf import PDF_MAGIC, is_pdf_file, staged_pdf
+from adisclosure._internal.pdf import PDF_MAGIC, is_pdf_file, is_pdf_stream, staged_pdf
 from adisclosure._internal.session import (
     Session,
     resolve_operation_retries,
@@ -101,26 +102,11 @@ class AnnouncementDownloadContext:
             ChallengeError: 源挑战重取后仍未返回 PDF。
             DownloadError: 目标目录不可用或本地写入失败。
         """
-        self.session.ensure_open()
-        selected = _select_document(announcement, document)
-        if selected.media_type is not None and selected.media_type != PDF_MEDIA_TYPE:
-            raise UnsupportedDocumentError(
-                f"文档类型 {selected.media_type} 已知不是 PDF，不尝试下载",
-                source=announcement.source,
-            )
-        effective_timeout = resolve_operation_timeout(
-            timeout, instance=self.default_timeout
-        )
-        effective_retries = resolve_operation_retries(
-            retries, instance=self.session.retries
+        selected, filename, effective_timeout, effective_retries = self._prepare(
+            announcement, document, timeout, retries
         )
         target_directory = _validate_directory(directory, source=announcement.source)
-        target_path = target_directory / build_pdf_filename(
-            source=announcement.source,
-            announcement_id=announcement.announcement_id,
-            announcement_title=selected.title or announcement.title,
-            document_url=selected.url,
-        )
+        target_path = target_directory / filename
         if target_path.is_dir():
             raise DownloadError(
                 f"下载目标 {target_path.name} 已被目录占用，无法写入文件",
@@ -135,6 +121,59 @@ class AnnouncementDownloadContext:
             timeout=effective_timeout,
             retries=effective_retries,
         )
+
+    def fetch_pdf_bytes(
+        self,
+        announcement: Announcement,
+        *,
+        document: AnnouncementDocument | None = None,
+        timeout: TimeoutArg | Unset = UNSET,
+        retries: int | None = None,
+    ) -> tuple[bytes, str]:
+        """返回已校验的 PDF 内容与建议文件名，不写入磁盘。"""
+        selected, filename, effective_timeout, effective_retries = self._prepare(
+            announcement, document, timeout, retries
+        )
+
+        def operation() -> bytes:
+            with BytesIO() as buffer:
+                self._fetch_pdf(selected.url, timeout=effective_timeout, handle=buffer)
+                if not is_pdf_stream(buffer):
+                    raise ResponseError(
+                        f"下载内容不符合 PDF 基本特征：{selected.url}",
+                        source=announcement.source,
+                    )
+                return buffer.getvalue()
+
+        return self.session.retry(operation, retries=effective_retries), filename
+
+    def _prepare(
+        self,
+        announcement: Announcement,
+        document: AnnouncementDocument | None,
+        timeout: TimeoutArg | Unset,
+        retries: int | None,
+    ) -> tuple[AnnouncementDocument, str, TimeoutArg, int]:
+        self.session.ensure_open()
+        selected = _select_document(announcement, document)
+        if selected.media_type is not None and selected.media_type != PDF_MEDIA_TYPE:
+            raise UnsupportedDocumentError(
+                f"文档类型 {selected.media_type} 已知不是 PDF，不尝试下载",
+                source=announcement.source,
+            )
+        effective_timeout = resolve_operation_timeout(
+            timeout, instance=self.default_timeout
+        )
+        effective_retries = resolve_operation_retries(
+            retries, instance=self.session.retries
+        )
+        filename = build_pdf_filename(
+            source=announcement.source,
+            announcement_id=announcement.announcement_id,
+            announcement_title=selected.title or announcement.title,
+            document_url=selected.url,
+        )
+        return selected, filename, effective_timeout, effective_retries
 
     def _download(
         self, *, url: str, target_path: Path, timeout: TimeoutArg, retries: int

@@ -27,14 +27,20 @@ def is_pdf_file(path: Path) -> bool:
     """
     try:
         with path.open("rb") as file:
-            if file.read(len(PDF_MAGIC)) != PDF_MAGIC:
-                return False
-            file.seek(0, os.SEEK_END)
-            size = file.tell()
-            file.seek(max(0, size - PDF_EOF_SEARCH_BYTES))
-            return PDF_EOF in file.read()
+            return is_pdf_stream(file)
     except OSError:
         return False
+
+
+def is_pdf_stream(file: BinaryIO) -> bool:
+    """从流起点检查 PDF 文件头与结尾，检查后不保留读指针。"""
+    file.seek(0)
+    if file.read(len(PDF_MAGIC)) != PDF_MAGIC:
+        return False
+    file.seek(0, os.SEEK_END)
+    size = file.tell()
+    file.seek(max(0, size - PDF_EOF_SEARCH_BYTES))
+    return PDF_EOF in file.read()
 
 
 @contextmanager
@@ -69,5 +75,6 @@ __all__ = [
     "PDF_EOF_SEARCH_BYTES",
     "PDF_MAGIC",
     "is_pdf_file",
+    "is_pdf_stream",
     "staged_pdf",
 ]

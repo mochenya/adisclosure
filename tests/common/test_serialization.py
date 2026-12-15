@@ -19,6 +19,11 @@ class _FakeContext:
     def __init__(self) -> None:
         self.calls: list[dict[str, object]] = []
 
+    def fetch_pdf_bytes(
+        self, announcement: Announcement, **kwargs: object
+    ) -> tuple[bytes, str]:
+        raise AssertionError("序列化测试不应下载 PDF 内容")
+
     def download_pdf(
         self,
         announcement: Announcement,

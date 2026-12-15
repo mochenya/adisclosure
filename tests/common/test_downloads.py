@@ -6,6 +6,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+from unittest.mock import Mock
 
 import httpx2
 import pytest
@@ -19,6 +20,8 @@ from adisclosure import (
     DocumentNotFoundError,
     DocumentRole,
     DownloadError,
+    MarkdownConversionError,
+    PDFType,
     RateLimitError,
     ResponseError,
     TransportError,
@@ -487,3 +490,93 @@ def test_streamed_responses_are_closed_on_success_and_failure(
         failure_announcement.download_pdf(directory=tmp_path)
 
     assert failure_response.is_closed is True
+
+
+def _text_pdf() -> bytes:
+    """构造带交叉引用表的单页 PDF，直接测试真实解析器。"""
+    stream = b"BT /F1 12 Tf 72 700 Td (Annual report for the financial year 2025) Tj ET"
+    objects = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+        b"/Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+        b"<< /Length %d >>\nstream\n%s\nendstream" % (len(stream), stream),
+    ]
+    data = b"%PDF-1.4\n"
+    xref = b"xref\n0 6\n0000000000 65535 f \n"
+    for number, obj in enumerate(objects, 1):
+        xref += b"%010d 00000 n \n" % len(data)
+        data += b"%d 0 obj\n%s\nendobj\n" % (number, obj)
+    trailer = b"trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF" % len(data)
+    return data + xref + trailer
+
+
+def test_markdown_in_memory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    harness = _harness([_response(status=503), _response(_text_pdf())], retries=0)
+    item = _bind(harness, _announcement(_document()))
+    result = item.to_markdown(retries=1)
+    assert result.markdown and "Annual report" in result.markdown
+    assert result.page_count == 1
+    assert result.total_chars == len(result.markdown)
+    assert not result.truncated and result.saved_path is None
+    assert list(tmp_path.iterdir()) == []
+    harness.session.close()
+    with pytest.raises(ClientClosedError):
+        item.to_markdown()
+
+
+def test_markdown_save_full_text(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from types import SimpleNamespace
+
+    response = SimpleNamespace(
+        markdown="标题\n正文", pdf_type="mixed", page_count=2, pages_needing_ocr=[2]
+    )
+    monkeypatch.setattr("pdf_inspector.process_pdf_bytes", Mock(return_value=response))
+    harness = _harness([_response(), _response()])
+    attachment = _document(role=DocumentRole.ATTACHMENT)
+    item = _bind(harness, _announcement(attachment))
+    result = item.to_markdown(document=attachment, max_chars=2, output_dir=tmp_path)
+    assert result.markdown == "标题" and result.total_chars == 5
+    assert result.model_dump()["truncated"] is True
+    assert result.needs_ocr and result.pdf_type is PDFType.MIXED
+    path = (tmp_path / _expected_name(item, attachment)).with_suffix(".md")
+    assert result.saved_path == path
+    assert path.read_text(encoding="utf-8") == response.markdown
+    path.write_text("edited", encoding="utf-8")
+    with pytest.raises(DownloadError):
+        item.to_markdown(document=attachment, output_dir=tmp_path)
+    assert path.read_text(encoding="utf-8") == "edited"
+
+
+def test_markdown_scan(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+
+    response = SimpleNamespace(
+        markdown=None, pdf_type="scanned", page_count=1, pages_needing_ocr=[1]
+    )
+    monkeypatch.setattr("pdf_inspector.process_pdf_bytes", Mock(return_value=response))
+    item = _bind(_harness([_response()]), _announcement(_document()))
+    result = item.to_markdown(output_dir=tmp_path)
+    assert result.markdown is None and result.saved_path is None
+    assert result.needs_ocr and not result.truncated and result.total_chars == 0
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_markdown_errors(tmp_path: Path) -> None:
+    harness = _harness([_response(TRUNCATED_PDF), _response()])
+    item = _bind(harness, _announcement(_document()))
+    with pytest.raises(TypeError):
+        item.to_markdown(max_chars=True)
+    with pytest.raises(ValueError):
+        item.to_markdown(max_chars=0)
+    with pytest.raises(DownloadError):
+        item.to_markdown(output_dir=tmp_path / "missing")
+    assert not harness.recorder.requests
+    with pytest.raises(ResponseError):
+        item.to_markdown()
+    with pytest.raises(MarkdownConversionError):
+        item.to_markdown()
